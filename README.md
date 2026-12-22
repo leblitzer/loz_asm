@@ -47,6 +47,4 @@ To skip the verification, pass the option --NoVerify to build.ps1.
 Contact
 -------
 
-Aldo Núñez
-
-aldonunez1@gmail.com
+leblitzer.com@gmail.com
