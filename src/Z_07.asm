@@ -4645,12 +4645,12 @@ MakeSwordShot:
     LSR
     LSR
     CMP $00
-    BNE L1F854_Exit
+    BNE @SetUp
 
     ; If partial heart is less than half full, return.
     LDA HeartPartial
     CMP #$80
-    BCC L1F854_Exit
+    BCC @SetUp
 
 @SetUp:
     LDA #$01                    ; Sword shot sound effect
