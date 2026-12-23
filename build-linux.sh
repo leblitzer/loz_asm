@@ -118,4 +118,4 @@ if (( NO_VERIFY == 0 )); then
     fi
 fi
 
-echo "Compilation terminée : bin/Z02.nes"
+echo "Compilation terminée : bin/Z.nes"
