@@ -83,6 +83,7 @@
 .IMPORT PlayAreaColumnAddrs
 .IMPORT ResetPlayerState
 .IMPORT ResetShoveInfo
+.IMPORT ResetSwordShots
 .IMPORT RunCrossRoomTasksAndBeginUpdateMode
 .IMPORT RunCrossRoomTasksAndBeginUpdateMode_EnterPlayModes
 .IMPORT SetUpAndDrawLinkLiftingItem
@@ -6514,9 +6515,9 @@ InitMode6:
     JSR RunCrossRoomTasksAndBeginUpdateMode
 
 ResetInvObjState:
-    ; Reset LadderSlot. No ladder is active.
-    LDA #$00
-    STA LadderSlot
+    ; Reset LadderSlot (no ladder is active) and the extra sword shots.
+    JSR ResetSwordShots         ; Returns A = 0.
+    NOP                         ; Keep every later address unchanged.
 
     ; Reset ObjState of all weapons.
     LDY #$05

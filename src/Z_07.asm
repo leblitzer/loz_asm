@@ -310,6 +310,13 @@
 .EXPORT ResetObjMetastate
 .EXPORT ResetObjMetastateAndTimer
 .EXPORT ResetObjState
+.EXPORT SetUpWeaponWithState
+.EXPORT UpdateSwordShotOrMagicShot
+
+.IMPORT AnySwordShotActive
+.IMPORT FireFourSwordShots
+.IMPORT UpdateAllSwordShots
+
 .EXPORT ResetPlayerState
 .EXPORT ResetShoveInfo
 .EXPORT ReverseObjDir
@@ -1904,7 +1911,7 @@ BeginUpdateWorld:
     LDX #$0D
     JSR UpdateSwordOrRod
     LDX #$0E
-    JSR UpdateSwordShotOrMagicShot
+    JSR UpdateAllSwordShots
     LDX #$0F
     JSR UpdateBoomerangOrFood
     LDX #$10
@@ -4616,11 +4623,9 @@ ResetObjState:
 MakeSwordShot:
     ; Try to activate a sword shot.
     ;
-    ; Switch to shot slot $E.
-    LDX #$0E
-
-    ; If state <> 0, return. It's already activated.
-    LDA ObjState, X
+    ; Switch to shot slot $E, and return if any of the 4 shots is active.
+    JSR AnySwordShotActive      ; X = $E
+    NOP                         ; Keep every later address unchanged.
     BNE L1F854_Exit
 
     ; If [0529] is set, go activate a sword shot regardless of hearts.
@@ -4651,9 +4656,9 @@ MakeSwordShot:
     LDA #$01                    ; Sword shot sound effect
     JSR PlaySample
 
-    ; Go finish setting up a sword shot in initial state $10.
-    LDA #$10
-    BNE SetUpWeaponWithState
+    ; Fire one sword shot in each of the 4 directions.
+    JMP FireFourSwordShots
+    NOP                         ; Keep every later address unchanged.
 
 UpdateFire:
     ; If this is not a walking fire (state $21), skip moving it.

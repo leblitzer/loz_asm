@@ -2690,6 +2690,7 @@ CommonCodeBlock_Bank1:
 
 ; Imports from program bank 05
 
+.IMPORT CheckMonsterAllSwordShots
 .IMPORT CopyColumnToTileBuf
 .IMPORT InitMode_EnterRoom
 .IMPORT ResetInvObjState
@@ -5489,7 +5490,7 @@ CheckMonsterCollisions:
     LDY #$0F
     JSR CheckMonsterBoomerangOrFoodCollision
     LDY #$0E
-    JSR CheckMonsterSwordShotOrMagicShotCollision
+    JSR CheckMonsterAllSwordShots
     LDY #$10
     JSR CheckMonsterBombOrFireCollision
     LDY #$11

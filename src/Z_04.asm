@@ -28,6 +28,7 @@
 .IMPORT CheckMonsterBombOrFireCollision
 .IMPORT CheckMonsterCollisions
 .IMPORT CheckMonsterSwordCollision
+.IMPORT CheckMonsterAllSwordShots
 .IMPORT CheckMonsterSwordShotOrMagicShotCollision
 .IMPORT CycleCurSpriteIndex
 .IMPORT DealDamage
@@ -7597,7 +7598,7 @@ Wizzrobe_DrawAndCheckCollisions:
     LDA ObjInvincibilityTimer, X
     BNE :+
     LDY #$0E
-    JSR CheckMonsterSwordShotOrMagicShotCollision
+    JSR CheckMonsterAllSwordShots
     LDY #$10
     JSR CheckMonsterBombOrFireCollision
     LDY #$11
