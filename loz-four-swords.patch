@@ -1,0 +1,790 @@
+diff --git a/FOUR_SWORDS.md b/FOUR_SWORDS.md
+new file mode 100644
+index 0000000..6ff2c90
+--- /dev/null
++++ b/FOUR_SWORDS.md
+@@ -0,0 +1,35 @@
++# Attaque à quatre épées
++Base : leblitzer/loz_asm, commit 8004b873c627c2a39d489413716f23aab5be7106.
++À appliquer à la branche originale, pas à l'ancienne branche Enhanced.
++
++A : attaque simultanée dans les quatre directions. L'inventaire, les dégâts
++des trois niveaux d'épée, les restrictions de maniement, la durée de
++l'attaque, les parades, les repoussements et le projectile à pleine vie
++utilisent les règles d'origine. Le projectile reste unique, dans la direction
++de Link. Aucun emplacement n'est retiré aux autres armes.
++Le boomerang conserve sa logique d'origine : seuls ses trois sprites de
++rotation sont redessinés ; le sprite d'étincelle est inchangé.
++
++## Sources
++- Z_01.asm : UpdateFourWaySword, CheckMonsterSwordCollision et contexte.
++- Z_07.asm : séparation du positionnement, du dessin et du tir.
++- Variables.inc et Z.cfg : symboles et espace de travail partagé.
++- Z_01.asm et Z_02.asm : données de sprites (le graphisme modifié d'épée
++  fourni précédemment, et le nouveau boomerang).
++- Aucun segment OVERWRITE, aucun post-traitement de la ROM.
++
++## Compilation
++Installer ca65 et ld65 (cc65) et Python 3, puis :
++    python3 build_four_swords.py "/chemin/vers/ma-rom-originale.nes"
++
++Sortie : bin/Z-four-swords.nes.
++Lors des compilations suivantes, les ressources peuvent être réutilisées :
++    python3 build_four_swords.py --no-extract
++
++Avec py65 installé, tests CPU optionnels :
++    python3 tests/test_four_swords.py
++
++Ces tests vérifient les quatre directions, la restauration de la direction
++de Link, le nombre de sprites, les dégâts et le repoussement sur quatre
++axes, le non-cumul des dégâts par appel et les états de l'animation.
++Ils ne remplacent pas un test complet en jeu dans un émulateur NES.
+diff --git a/build_four_swords.py b/build_four_swords.py
+new file mode 100644
+index 0000000..c145c1c
+--- /dev/null
++++ b/build_four_swords.py
+@@ -0,0 +1,62 @@
++"""Build the ASM sources with cc65; no post-link ROM patching."""
++import argparse
++from pathlib import Path
++import hashlib
++import shutil
++import subprocess
++import xml.etree.ElementTree as ET
++
++ROOT = Path(__file__).resolve().parent
++
++def find_tool(name):
++    for suffix in ("", ".exe"):
++        candidate = ROOT / "ext" / (name + suffix)
++        if candidate.is_file():
++            return str(candidate)
++    path = shutil.which(name)
++    if path:
++        return path
++    raise SystemExit(f"Install cc65 or put {name} in ext/.")
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("rom", type=Path, nargs="?", help="Personal original NES ROM (for binary resources)")
++    parser.add_argument("--no-extract", action="store_true", help="Reuse previously extracted resources")
++    args = parser.parse_args()
++    bin_dir, obj_dir = ROOT / "bin", ROOT / "obj"
++    bin_dir.mkdir(exist_ok=True)
++    obj_dir.mkdir(exist_ok=True)
++    header = bin_dir / "OriginalNesHeader.bin"
++    blocks = list(ET.parse(ROOT / "src/bins.xml").getroot())
++    if not args.no_extract:
++        if args.rom is None:
++            parser.error("Provide your original ROM or use --no-extract after the initial build.")
++        image = args.rom.read_bytes()
++        if len(image) != 131088 or image[:4] != b"NES\x1a" or image[4] != 8 or image[5] != 0 or image[6] & 4:
++            raise SystemExit("Expected an iNES ROM with 8 PRG banks, no trainer or CHR ROM.")
++        header.write_bytes(image[:16])
++        for block in blocks:
++            offset, length = int(block.attrib["Offset"]) + 16, int(block.attrib["Length"])
++            path = bin_dir / block.attrib["FileName"]
++            path.parent.mkdir(parents=True, exist_ok=True)
++            path.write_bytes(image[offset:offset+length])
++    elif not header.is_file() or any(not (bin_dir / b.attrib["FileName"]).is_file() or (bin_dir / b.attrib["FileName"]).stat().st_size != int(b.attrib["Length"]) for b in blocks):
++        raise SystemExit("Missing or incomplete extracted resources. Run once with your original ROM.")
++    ca65, ld65 = find_tool("ca65"), find_tool("ld65")
++    objects = []
++    for source in sorted((ROOT / "src").glob("*.asm")):
++        obj = obj_dir / (source.stem + ".o")
++        subprocess.run([ca65, str(source), "-g", "-o", str(obj), "--bin-include-dir", str(bin_dir)], check=True, cwd=ROOT)
++        objects.append(str(obj))
++    raw = bin_dir / "Z-four-swords.bin"
++    subprocess.run([ld65, "-o", str(raw), "-C", str(ROOT / "src/Z.cfg"), "-m", str(obj_dir / "four-swords.map"), "--dbgfile", str(obj_dir / "four-swords.dbg"), *objects], check=True, cwd=ROOT)
++    result = header.read_bytes() + raw.read_bytes()
++    if len(result) != 131088:
++        raise SystemExit("Unexpected ROM size.")
++    output = bin_dir / "Z-four-swords.nes"
++    output.write_bytes(result)
++    print("SHA-256:", hashlib.sha256(result).hexdigest())
++    print("Output:", output)
++
++if __name__ == "__main__":
++    main()
+diff --git a/src/Variables.inc b/src/Variables.inc
+index 730673d..eea5ac2 100644
+--- a/src/Variables.inc
++++ b/src/Variables.inc
+@@ -344,4 +344,17 @@ LevelInfo_SubmenuMapMask := $6BBD
+ LevelInfo_StatusBarMapTransferBuf := $6BCD
+ LevelInfo_PaletteCycles := $6BFA
+ LevelInfo_DeathPaletteSeries := $6C5A
++; Scratch space for the four-direction sword. Common RAM code ends before
++; these bytes; the save-RAM initialization marker remains at $7FFF.
++SwordSlot := $0D
++SwordDirectionRight := $01
++SwordDirectionLeft := $02
++SwordDirectionDown := $04
++SwordDirectionUp := $08
++FourSwordFacing := $7FF8
++FourSwordSavedX := $7FF9
++FourSwordSavedY := $7FFA
++FourSwordSavedDir := $7FFB
++FourSwordMonsterSlot := $7FFC
++FourSwordDirection := $7FFD
+ SaveRamEnd := $7FFF
+diff --git a/src/Z.cfg b/src/Z.cfg
+index 17c93fc..a809cee 100644
+--- a/src/Z.cfg
++++ b/src/Z.cfg
+@@ -2,7 +2,7 @@ MEMORY
+ {
+     ROM_00: start = $8000, size = $4000, file = %O, fill = yes, fillval = $FF ;
+     ROM_01: start = $8000, size = $4000, file = %O, fill = yes, fillval = $FF ;
+-    RAM_01_CODE: start = $6C90, size = $1270, file = "", fill = yes, fillval = $FF ;
++    RAM_01_CODE: start = $6C90, size = $1368, file = "", fill = yes, fillval = $FF ;
+     ROM_02: start = $8000, size = $4000, file = %O, fill = yes, fillval = $FF ;
+     ROM_03: start = $8000, size = $4000, file = %O, fill = yes, fillval = $FF ;
+     ROM_04: start = $8000, size = $4000, file = %O, fill = yes, fillval = $FF ;
+diff --git a/src/Z_01.asm b/src/Z_01.asm
+index defcbce..909c5ec 100644
+--- a/src/Z_01.asm
++++ b/src/Z_01.asm
+@@ -1,9 +1,9 @@
+ .INCLUDE "Variables.inc"
+ .INCLUDE "CommonVars.inc"
+ .INCLUDE "CaveVars.inc"
+-
+-.IMPORT __BANK_01_CODE_LOAD__
+-.IMPORT __BANK_01_CODE_RUN__
++
++.IMPORT __BANK_01_CODE_LOAD__
++.IMPORT __BANK_01_CODE_RUN__
+ .IMPORT __BANK_01_CODE_RUN_END__
+ 
+ .SEGMENT "BANK_01_00"
+@@ -1598,7 +1598,7 @@ CopyCommonCodeToRam:
+     LDA $03
+     ADC #$00
+     STA $03
+-    CMP #>__BANK_01_CODE_RUN_END__    ; Once you reach $7F00, you're done.
++    CMP #>__BANK_01_CODE_RUN_END__    ; Stop at the linker-defined end of shared RAM code.
+     BNE @Loop
+     LDA $02
+     CMP #<__BANK_01_CODE_RUN_END__
+@@ -1697,7 +1697,22 @@ TransferPatternBlock_Bank1:
+     RTS
+ 
+ DemoSpritePatterns:
+-    .INCBIN "dat/DemoSpritePatterns.dat"
++    ; Custom sword art from the supplied enhanced version.
++    .INCBIN "dat/DemoSpritePatterns.dat", $0000, $0124
++    .BYTE $04, $0C, $0D, $D8
++    .INCBIN "dat/DemoSpritePatterns.dat", $0128, $0006
++    .BYTE $07, $2F, $B8, $D8, $0D, $0C, $04
++    .INCBIN "dat/DemoSpritePatterns.dat", $0135, $0003
++    .BYTE $4F, $2F, $07
++    .INCBIN "dat/DemoSpritePatterns.dat", $013B, $000B
++    .BYTE $F8, $0E
++    .INCBIN "dat/DemoSpritePatterns.dat", $0148, $0006
++    .BYTE $F8
++    .INCBIN "dat/DemoSpritePatterns.dat", $014F, $0001
++    .BYTE $03, $0E, $F8
++    .INCBIN "dat/DemoSpritePatterns.dat", $0153, $0007
++    .BYTE $F8
++    .INCBIN "dat/DemoSpritePatterns.dat", $015B, $07A5
+ 
+ DemoBackgroundPatterns:
+     .INCBIN "dat/DemoBackgroundPatterns.dat"
+@@ -2703,6 +2718,9 @@ CommonCodeBlock_Bank1:
+ ; Imports from program bank 07
+ 
+ .IMPORT Anim_FetchObjPosForSpriteDescriptor
++.IMPORT UpdateSwordOrRod
++.IMPORT DrawSwordOrRodSprites
++.IMPORT PositionSwordOrRod
+ .IMPORT AnimateObjectWalking
+ .IMPORT EndGameMode
+ .IMPORT GetRoomFlags
+@@ -2751,6 +2769,7 @@ CommonCodeBlock_Bank1:
+ .EXPORT CheckMonsterBombOrFireCollision
+ .EXPORT CheckMonsterCollisions
+ .EXPORT CheckMonsterSwordCollision
++.EXPORT UpdateFourWaySword
+ .EXPORT CheckMonsterSwordShotOrMagicShotCollision
+ .EXPORT CheckPersonBlocking
+ .EXPORT CompareHeartsToContainers
+@@ -6172,7 +6191,7 @@ SwordDamagePoints:
+ ; [00]: weapon slot
+ ; [06]: 1 if objects collide
+ ;
+-CheckMonsterSwordCollision:
++CheckMonsterSwordCollisionSingle:
+     STY $00                     ; [00] holds the weapon slot
+ 
+     ;Set sword damage type (1) in [09].
+@@ -6693,11 +6712,93 @@ BeginShove:
+ @Exit2:
+     RTS
+ 
+-Filler_7751:
+-    .BYTE $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF
+-    .BYTE $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF
+-    .BYTE $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF
+-    .BYTE $FF, $FF, $FF, $FF, $FF, $FF, $FF
++; Four-direction sword (shared RAM code).
++; Reuse the original sword slot: no other weapon/object slot is reserved.
++; Only the primary sword advances animation and can launch a sword beam.
++UpdateFourWaySword:
++    JSR UpdateSwordOrRod
++    LDA ObjState+SwordSlot
++    CMP #$02
++    BCC @Exit
++    CMP #$05
++    BCS @Exit
++
++    JSR SaveFourSwordContext
++    LDA #SwordDirectionUp
++@DrawNext:
++    STA FourSwordDirection
++    CMP FourSwordFacing
++    BEQ @Advance                ; primary direction has already been drawn
++    STA ObjDir
++    LDX #SwordSlot
++    JSR DrawSwordOrRodSprites
++@Advance:
++    LDA FourSwordDirection
++    LSR
++    BNE @DrawNext
++    JMP RestoreFourSwordContext
++@Exit:
++    RTS
++
++; Public entry used by all enemies, including special boss routines.
++; Keep normal damage, parry, shove and invincibility rules. Test at most
++; one collision per enemy per call, even if adjacent sword hitboxes overlap.
++; X = monster slot, Y = sword slot, $02/$03 = monster center.
++CheckMonsterSwordCollision:
++    CPY #SwordSlot
++    BNE @Original
++    LDA ObjState+SwordSlot
++    CMP #$02
++    BNE @Original
++
++    STX FourSwordMonsterSlot
++    JSR SaveFourSwordContext
++    LDA #SwordDirectionUp
++@CheckNext:
++    STA FourSwordDirection
++    STA ObjDir
++    LDX #SwordSlot
++    JSR PositionSwordOrRod
++    LDX FourSwordMonsterSlot
++    LDY #SwordSlot
++    JSR CheckMonsterSwordCollisionSingle
++    LDA $06
++    BNE @Done
++    LDA FourSwordDirection
++    LSR
++    BNE @CheckNext
++@Done:
++    JSR RestoreFourSwordContext
++    LDX FourSwordMonsterSlot
++    LDY #SwordSlot
++    LDA $06
++    RTS
++@Original:
++    JMP CheckMonsterSwordCollisionSingle
++
++; Preserve Link's facing and the real sword slot while temporarily
++; drawing or testing the other directions. No changes survive the loop.
++SaveFourSwordContext:
++    LDA ObjDir
++    STA FourSwordFacing
++    LDA ObjX+SwordSlot
++    STA FourSwordSavedX
++    LDA ObjY+SwordSlot
++    STA FourSwordSavedY
++    LDA ObjDir+SwordSlot
++    STA FourSwordSavedDir
++    RTS
++
++RestoreFourSwordContext:
++    LDA FourSwordFacing
++    STA ObjDir
++    LDA FourSwordSavedX
++    STA ObjX+SwordSlot
++    LDA FourSwordSavedY
++    STA ObjY+SwordSlot
++    LDA FourSwordSavedDir
++    STA ObjDir+SwordSlot
++    RTS
+ 
+ .SEGMENT "BANK_01_ISR"
+ 
+diff --git a/src/Z_02.asm b/src/Z_02.asm
+index 6f16eac..eddf42e 100644
+--- a/src/Z_02.asm
++++ b/src/Z_02.asm
+@@ -146,7 +146,62 @@ TransferPatternBlock_Bank2:
+     RTS
+ 
+ CommonSpritePatterns:
+-    .INCBIN "dat/CommonSpritePatterns.dat"
++    ; Custom sword art from the supplied enhanced version.
++    .INCBIN "dat/CommonSpritePatterns.dat", $0000, $0202
++    .BYTE $28, $6C, $28, $28, $28, $28
++    .INCBIN "dat/CommonSpritePatterns.dat", $0208, $0003
++    .BYTE $7C
++    .INCBIN "dat/CommonSpritePatterns.dat", $020C, $0004
++    .BYTE $28, $28, $7C, $EE, $38, $28, $28
++    .INCBIN "dat/CommonSpritePatterns.dat", $0217, $0003
++    .BYTE $10, $38, $00, $10, $10
++    .INCBIN "dat/CommonSpritePatterns.dat", $021F, $0141
++
++; New boomerang spin frame (32 CHR bytes, palette indices 1-3).
++EnhancedBoomerangFrame0:
++; ....33..
++; ...3223.
++; ..3213..
++; .3213...
++; .3213...
++; ..3213..
++; ...3223.
++; ....33..
++    .BYTE $00, $00, $00, $00, $0C, $12, $2C, $58
++    .BYTE $00, $00, $00, $00, $0C, $1E, $34, $68
++    .BYTE $58, $2C, $12, $0C, $00, $00, $00, $00
++    .BYTE $68, $34, $1E, $0C, $00, $00, $00, $00
++
++; New boomerang spin frame (32 CHR bytes, palette indices 1-3).
++EnhancedBoomerangFrame1:
++; .33.....
++; .323....
++; .3213...
++; ..3213..
++; ..32113.
++; ...32223
++; ....3333
++; ......33
++    .BYTE $00, $00, $00, $00, $60, $50, $58, $2C
++    .BYTE $00, $00, $00, $00, $60, $70, $68, $34
++    .BYTE $2E, $11, $0F, $03, $00, $00, $00, $00
++    .BYTE $32, $1F, $0F, $03, $00, $00, $00, $00
++
++; New boomerang spin frame (32 CHR bytes, palette indices 1-3).
++EnhancedBoomerangFrame2:
++; 33....33
++; 323..323
++; 321..123
++; .321123.
++; .322223.
++; ..3333..
++; ........
++; ........
++    .BYTE $00, $00, $00, $00, $C3, $A5, $A5, $5A
++    .BYTE $00, $00, $00, $00, $C3, $E7, $C3, $66
++    .BYTE $42, $3C, $00, $00, $00, $00, $00, $00
++    .BYTE $7E, $3C, $00, $00, $00, $00, $00, $00
++    .INCBIN "dat/CommonSpritePatterns.dat", $03C0, $0340
+ 
+ CommonBackgroundPatterns:
+     .INCBIN "dat/CommonBackgroundPatterns.dat"
+diff --git a/src/Z_07.asm b/src/Z_07.asm
+index cbf8775..df37eda 100644
+--- a/src/Z_07.asm
++++ b/src/Z_07.asm
+@@ -40,6 +40,7 @@
+ .IMPORT Anim_SetSpriteDescriptorAttributes
+ .IMPORT Anim_SetSpriteDescriptorRedPaletteRow
+ .IMPORT Anim_WriteItemSprites
++.IMPORT UpdateFourWaySword
+ .IMPORT Anim_WriteSpecificItemSprites
+ .IMPORT Anim_WriteStaticItemSpritesWithAttributes
+ .IMPORT AnimateAndDrawObjectWalking
+@@ -280,6 +281,9 @@
+ .EXPORT DrawSpritesBetweenRooms
+ .EXPORT DrawStatusBarItemsAndEnsureItemSelected
+ .EXPORT DrawSwordShotOrMagicShot
++.EXPORT UpdateSwordOrRod
++.EXPORT DrawSwordOrRodSprites
++.EXPORT PositionSwordOrRod
+ .EXPORT EndGameMode
+ .EXPORT FillTileMap
+ .EXPORT FindEmptyMonsterSlot
+@@ -1901,8 +1905,8 @@ BeginUpdateWorld:
+ 
+ @UpdateWeapons:
+     ; Update weapons and items.
+-    LDX #$0D
+-    JSR UpdateSwordOrRod
++    LDX #SwordSlot
++    JSR UpdateFourWaySword
+     LDX #$0E
+     JSR UpdateSwordShotOrMagicShot
+     LDX #$0F
+@@ -4391,12 +4395,12 @@ UpdateSwordOrRod:
+     ; If state = 0, the object is not active. So, return.
+     LDA ObjState, X
+     AND #$0F
+-    BEQ @Exit
++    BEQ SwordOrRodExit
+ 
+     ; Decrement the state timer.
+     ; If it hasn't expired, go move the sword or rod.
+     DEC ObjAnimCounter, X
+-    BNE @DrawSwordOrRod
++    BNE DrawSwordOrRodAndShot
+ 
+     ; State 2 will last 8 frames. The higher ones last 1.
+     LDA ObjState, X
+@@ -4420,123 +4424,14 @@ UpdateSwordOrRod:
+     LDA ObjState, X
+     AND #$0F
+     CMP #$06
+-    BCC @DrawSwordOrRod
++    BCC DrawSwordOrRodAndShot
+     JSR ResetObjState
+ 
+-@Exit:
++SwordOrRodExit:
+     RTS
+ 
+-@DrawSwordOrRod:
+-    ; Reset horizontal flipping in [0F].
+-    LDA #$00
+-    STA $0F
+-
+-    ; If state = 5, return without drawing.
+-    LDA ObjState, X
+-    AND #$0F
+-    TAY
+-    LDA #$FC
+-    CPY #$05
+-    BEQ @Exit
+-
+-@Add4:
+-    ; Set [00] to (state - 1) * 4:
+-    ; the byte offset of the beginning of a set of pixel offsets.
+-    CLC
+-    ADC #$04
+-    DEY
+-    BNE @Add4
+-    STA $00
+-
+-    ; Set object's direction to player's. It might have changed
+-    ; since the last frame.
+-    LDA ObjDir
+-    STA ObjDir, X
+-
+-    ; Add [00] and the reverse index of the direction to get
+-    ; the byte offset of the pixel offset.
+-    JSR GetOppositeDir
+-    TYA
+-    CLC
+-    ADC $00
+-    TAY
+-
+-    ; Set object's X to player's X + offset for state and direction.
+-    ; Copy the result to [00].
+-    LDA ObjX
+-    CLC
+-    ADC PlayerToWeaponOffsetsX, Y
+-    STA ObjX, X
+-    STA $00
+-
+-    ; Set object's Y to player's Y + offset for state and direction.
+-    ; Copy the result to [01].
+-    LDA ObjY
+-    CLC
+-    ADC PlayerToWeaponOffsetsY, Y
+-    STA ObjY, X
+-    STA $01
+-
+-    ; If state = 1, use up direction.
+-    ; Else use object direction.
+-    LDA ObjState, X
+-    AND #$0F
+-    TAY
+-    LDA #$08
+-    DEY
+-    BEQ @CalcAttrs
+-    LDA ObjDir, X
+-
+-@CalcAttrs:
+-    ; Store the weapon's frame (horizontal or vertical)
+-    ; for the direction chosen above in [0C].
+-    JSR GetOppositeDir
+-    LDA RDirectionToWeaponFrame, Y
+-    STA $0C
+-
+-    ; Calculate sprite attributes.
+-    ;
+-    ; If the weapon is the rod, calculate its sprite attributes:
+-    ;   base attribute OR 1
+-    ; So, it uses palette row 5.
+-    LDA RDirectionToWeaponBaseAttribute, Y
+-    CPX #$0D
+-    BEQ @CalcSwordAttrs
+-    ORA #$01
+-    JMP @SetAttrs
+-
+-@CalcSwordAttrs:
+-    ; The weapon is the sword.
+-    ; To calculate the sprite attributes: (item value - 1) + base attribute
+-    CLC
+-    ADC Items
+-    SEC
+-    SBC #$01
+-
+-@SetAttrs:
+-    ; Set sprite attributes to the calculated value above.
+-    JSR Anim_SetSpriteDescriptorAttributes
+-
+-    ; If the direction is left, set [0F] to flip horizontally.
+-    CPY #$02
+-    BNE :+
+-    INC $0F
+-:
+-    ; If state = 1, return. Don't show the weapon.
+-    LDA ObjState, X
+-    AND #$0F
+-    CMP #$01
+-    BEQ L1F854_Exit
+-
+-    ; Set Y to the right item slot to pass to the routine to write sprites:
+-    ; sword or rod
+-    LDY #$00                    ; Sword slot
+-    CPX #$0D
+-    BEQ :+
+-    LDY #$08                    ; Rod slot
+-:
+-    JSR Anim_WriteItemSprites
+-
++DrawSwordOrRodAndShot:
++    JSR DrawSwordOrRodSprites
+     ; If state <> 3, return.
+     LDA ObjState, X
+     AND #$0F
+@@ -4655,6 +4550,126 @@ MakeSwordShot:
+     LDA #$10
+     BNE SetUpWeaponWithState
+ 
++; Params: X = active sword or rod slot. Uses Link's current direction.
++; Returns: object coordinates and sprite descriptor coordinates in $00/$01.
++PositionSwordOrRod:
++    ; Offset of the animation state's four directional offsets.
++    LDA ObjState, X
++    AND #$0F
++    ASL
++    ASL
++    SEC
++    SBC #$04
++    STA $00
++
++    ; Set object's direction to player's. It might have changed
++    ; since the last frame.
++    LDA ObjDir
++    STA ObjDir, X
++
++    ; Add [00] and the reverse index of the direction to get
++    ; the byte offset of the pixel offset.
++    JSR GetOppositeDir
++    TYA
++    CLC
++    ADC $00
++    TAY
++
++    ; Set object's X to player's X + offset for state and direction.
++    ; Copy the result to [00].
++    LDA ObjX
++    CLC
++    ADC PlayerToWeaponOffsetsX, Y
++    STA ObjX, X
++    STA $00
++
++    ; Set object's Y to player's Y + offset for state and direction.
++    ; Copy the result to [01].
++    LDA ObjY
++    CLC
++    ADC PlayerToWeaponOffsetsY, Y
++    STA ObjY, X
++    STA $01
++
++    RTS
++
++; Draw only the melee weapon. Does not advance timers or create projectiles.
++DrawSwordOrRodSprites:
++    ; Don't draw state 5 (finished). The original state-1 positioning is
++    ; still calculated, but state 1 has no visible sprite.
++    LDA ObjState, X
++    AND #$0F
++    CMP #$05
++    BEQ @Exit
++    JSR PositionSwordOrRod
++
++    ; Reset horizontal flipping in [0F].
++    LDA #$00
++    STA $0F
++
++    ; If state = 1, use up direction.
++    ; Else use object direction.
++    LDA ObjState, X
++    AND #$0F
++    TAY
++    LDA #$08
++    DEY
++    BEQ @CalcAttrs
++    LDA ObjDir, X
++
++@CalcAttrs:
++    ; Store the weapon's frame (horizontal or vertical)
++    ; for the direction chosen above in [0C].
++    JSR GetOppositeDir
++    LDA RDirectionToWeaponFrame, Y
++    STA $0C
++
++    ; Calculate sprite attributes.
++    ;
++    ; If the weapon is the rod, calculate its sprite attributes:
++    ;   base attribute OR 1
++    ; So, it uses palette row 5.
++    LDA RDirectionToWeaponBaseAttribute, Y
++    CPX #$0D
++    BEQ @CalcSwordAttrs
++    ORA #$01
++    JMP @SetAttrs
++
++@CalcSwordAttrs:
++    ; The weapon is the sword.
++    ; To calculate the sprite attributes: (item value - 1) + base attribute
++    CLC
++    ADC Items
++    SEC
++    SBC #$01
++
++@SetAttrs:
++    ; Set sprite attributes to the calculated value above.
++    JSR Anim_SetSpriteDescriptorAttributes
++
++    ; If the direction is left, set [0F] to flip horizontally.
++    CPY #$02
++    BNE :+
++    INC $0F
++:
++    ; If state = 1, return. Don't show the weapon.
++    LDA ObjState, X
++    AND #$0F
++    CMP #$01
++    BEQ @Exit
++
++    ; Set Y to the right item slot to pass to the routine to write sprites:
++    ; sword or rod
++    LDY #$00                    ; Sword slot
++    CPX #$0D
++    BEQ :+
++    LDY #$08                    ; Rod slot
++:
++    JMP Anim_WriteItemSprites
++@Exit:
++    RTS
++
++
+ UpdateFire:
+     ; If this is not a walking fire (state $21), skip moving it.
+     LDA ObjState, X
+@@ -4694,7 +4709,9 @@ UpdateFire:
+     ;
+     ; If time has run out, deactivate the item and return.
+     LDA ObjTimer, X
+-    BEQ ResetObjState
++    BNE :+
++    JMP ResetObjState
++:
+ 
+     ; If in UW, update the candle to brighten the room if needed.
+     LDA CurLevel
+diff --git a/tests/test_four_swords.py b/tests/test_four_swords.py
+new file mode 100644
+index 0000000..e83587b
+--- /dev/null
++++ b/tests/test_four_swords.py
+@@ -0,0 +1,82 @@
++"""Focused 6502 CPU tests, not a complete NES emulator.
++Run after build_four_swords.py with py65 installed.
++"""
++from pathlib import Path
++import re,sys
++from py65.devices.mpu6502 import MPU
++root=Path(__file__).resolve().parent.parent
++syms={}
++for line in (root/'obj/four-swords.dbg').read_text().splitlines():
++ if not line.startswith('sym\t'):continue
++ a=re.search(r'name="([^"]+)"',line); v=re.search(r'val=0x([0-9A-Fa-f]+)',line)
++ if a and v:syms.setdefault(a[1],int(v[1],16))
++raw=(root/'bin/Z-four-swords.bin').read_bytes()
++def cpu():
++ c=MPU()
++ c.memory[0xC000:0x10000]=raw[7*0x4000:]
++ c.memory[0x8000:0xC000]=raw[5*0x4000:6*0x4000]
++ ram_len=int(re.search(r'name="BANK_01_CODE",start=0x[0-9A-Fa-f]+,size=0x([0-9A-Fa-f]+)',(root/'obj/four-swords.dbg').read_text())[1],16)
++ c.memory[0x6C90:0x6C90+ram_len]=raw[0x6500:0x6500+ram_len]
++ return c
++def call(c,name,x=0,y=0):
++ c.x=x;c.y=y;c.sp=0xff;c.pc=syms[name];c.stPushWord(0x0fff)
++ for i in range(100000):
++  if c.pc==0x1000:
++   assert c.sp==0xff
++   return i
++  c.step()
++ raise RuntimeError(f'{name} failed to return: PC={c.pc:04x}')
++def setup(c,dir,st=2,timer=8):
++ m=c.memory
++ m[0x70]=0x78;m[0x84]=0x80;m[0x98]=dir;m[0xAC+13]=st
++ m[0x3D0+13]=timer;m[0x657]=1
++ for i in range(0x200,0x300,4):m[i]=0xf8
++def draw(c,dir,state=2,timer=8):
++ setup(c,dir,state,timer)
++ call(c,'UpdateFourWaySword',13)
++ m=c.memory
++ sprites=[tuple(m[i:i+4]) for i in range(0x260,0x300,4) if m[i]!=0xf8]
++ return sprites
++for direction in [1,2,4,8]:
++ c=cpu();sprites=draw(c,direction)
++ print('Facing',direction,'sprites',sprites)
++ assert len(sprites)==6,(direction,sprites)
++ assert c.memory[0x98]==direction and c.memory[0x98+13]==direction
++ assert c.memory[0x3D0+13]==7
++ # Two vertical (one each), four horizontal (two each)
++ assert sum(t==0x20 for _,t,_,_ in sprites)==2
++ assert sum(t in (0x82,0x84) for _,t,_,_ in sprites)==4
++ for label,center in [('right',(0x78+11+8+8,0x80+3+6)),('left',(0x78-11+8-8,0x80+3+6)),('up',(0x78-1+6,0x80-10+8-8)),('down',(0x78+1+6,0x80+13+8+8)),('far',(0x20,0x30))]:
++  c2=cpu();setup(c2,direction);m=c2.memory
++  # The primary slot after original render is saved/restored even if an extra hits.
++  m[0x70+13]=0x55;m[0x84+13]=0x66;m[0x98+13]=direction
++  m[2],m[3]=center;m[0x485+1]=0x40;m[0x34F+1]=1
++  m[0x70+1],m[0x84+1]=center
++  call(c2,'CheckMonsterSwordCollision',1,13)
++  print(' ',label,'hp',m[0x485+1],'collision',m[6], 'shove',m[0xc0+1])
++  assert m[0x485+1]==(0x40 if label=='far' else 0x30)
++  assert m[0xC0+1]=={'right':0x81,'left':0x82,'up':0x88,'down':0x84,'far':0}[label]
++  assert (m[0x70+13],m[0x84+13],m[0x98])==(0x55,0x66,direction)
++# No sword animation before extension and one timer step per frame.
++for state,sprite_count in [(0,0),(1,0),(3,6),(4,6),(5,0)]:
++ c=cpu();v=draw(c,1,state,2);assert len(v)==sprite_count,(state,v)
++# Wing the sword through the original Bank 5 entry point, then update
++# until it becomes visible. No extra object slots should be occupied.
++c=cpu();setup(c,1,0,0)
++call(c,'WieldSword')
++assert c.memory[0xAC+13]==1
++assert c.memory[0x3D0+13]==5
++for _ in range(5):call(c,'UpdateFourWaySword',13)
++assert c.memory[0xAC+13]==2
++assert c.memory[0x3D0+13]==8
++assert all(c.memory[0xAC+i]==0 for i in [14,15,16,17,18])
++
++# Full-health sword beam: only the primary direction launches a projectile.
++for direction in [1,2,4,8]:
++ c=cpu();setup(c,direction,3,2)
++ c.memory[0x66F]=0x22;c.memory[0x670]=0xFF
++ call(c,'UpdateFourWaySword',13)
++ assert c.memory[0xAC+14]==0x10
++ assert c.memory[0x98+14]==direction
++ assert all(c.memory[0xAC+i]==0 for i in [15,16,17,18])
++print('All CPU tests passed.')

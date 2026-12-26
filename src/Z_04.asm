@@ -49,6 +49,7 @@
 .IMPORT SpriteOffsets
 .IMPORT SpriteRelativeExtents
 .IMPORT TryTakeItem
+.IMPORT B8PublicCall
 .IMPORT WriteBlankPrioritySprites
 
 ; Imports from program bank 07
@@ -11277,11 +11278,8 @@ UpdateItem:
     STA ObjY
     PLA
     STA ObjX
-    LDX CurObjIndex             ; Reload object index in X.
-
-    ; If item object's item type is invalid, then the item was taken.
-    ; So, go destroy this object.
-    LDA Item_ObjItemId, X
+    LDY #$09                     ; test des boomerangs supplementaires
+    JSR B8PublicCall             ; X = objet, A = type de l'objet
     CMP #$FF
     BEQ DestroyMonster_Bank4
     DEC $0D                     ; Decrease the index [0D].

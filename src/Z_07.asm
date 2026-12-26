@@ -316,6 +316,8 @@
 .IMPORT AnySwordShotActive
 .IMPORT FireFourSwordShots
 .IMPORT UpdateAllSwordShots
+.IMPORT UpdateAllBoomerangs
+.EXPORT UpdateBoomerangOrFood
 
 .EXPORT ResetPlayerState
 .EXPORT ResetShoveInfo
@@ -1913,7 +1915,7 @@ BeginUpdateWorld:
     LDX #$0E
     JSR UpdateAllSwordShots
     LDX #$0F
-    JSR UpdateBoomerangOrFood
+    JSR UpdateAllBoomerangs
     LDX #$10
     JSR UpdateBombOrFire
     LDX #$11
@@ -6001,6 +6003,7 @@ SetMMC1Control:
     STA $8000
     RTS
 
+.EXPORT SwitchBank
 SwitchBank:
     STA $E000
     LSR

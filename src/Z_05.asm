@@ -84,6 +84,8 @@
 .IMPORT ResetPlayerState
 .IMPORT ResetShoveInfo
 .IMPORT ResetSwordShots
+.IMPORT FireEightBoomerangs
+.IMPORT AnyBoomerangOrFoodActive
 .IMPORT RunCrossRoomTasksAndBeginUpdateMode
 .IMPORT RunCrossRoomTasksAndBeginUpdateMode_EnterPlayModes
 .IMPORT SetUpAndDrawLinkLiftingItem
@@ -2900,54 +2902,8 @@ WieldItem_JumpTable:
     .ADDR WieldRod
 
 WieldBoomerang:
-    ; If missing wooden boomerang and magic boomerang, return.
-    LDA InvBoomerang
-    ORA InvMagicBoomerang
-    BEQ L14E71_Exit
-
-    ; Switch to the boomerang slot.
-    LDX #$0F
-
-    ; If state in object slot <> 0 and high bit is clear, return.
-    LDA ObjState, X
-    BEQ :+
-    ASL
-    BCC L14E71_Exit
-:
-    ; Set state to $10 for boomerang.
-    LDA #$10
-    STA ObjState, X
-
-    ; Set the farthest distance the boomerang can fly based on
-    ; the type of boomerang.
-    LDY InvMagicBoomerang
-    LDA BoomerangLimits, Y
-    STA ObjMovingLimit, X
-
-    ; Set up the boomerang.
-    ; QSpeed = $C0 (3 pixels a frame)
-    ;
-    ; The first turning animation frame lasts 3 screen frames, instead of 2.
-    ; Maybe it's to make up for the fact that the first screen frame isn't seen.
-    JSR PlaceWeaponForPlayerState
-    LDA #$C0
-    STA ObjQSpeedFrac, X
-    LDA #$03
-    STA ObjAnimCounter, X
-
-    ; See PlaceWeaponForPlayerStateAndAnim for the reason
-    ; that Link's animation counter is set to 1.
-    LDA #$01
-    STA ObjAnimCounter
-
-    ; If there's an input direction, then use it as the weapon's direction.
-    ; It might be diagonal, with horizontal and vertical components.
-    ; Else use Link's facing direction.
-    LDA ObjInputDir
-    BNE :+
-    LDA ObjDir
-:
-    STA ObjDir, X
+    JMP FireEightBoomerangs
+    .RES 54, $EA
 
 L14E71_Exit:
     RTS
@@ -3003,10 +2959,8 @@ WieldNothing:
 
 WieldFood:
     ; Switch to the food slot.
-    LDX #$0F
-
-    ; If there's an item already active in the slot (state <> 0), return.
-    LDA ObjState, X
+    JSR AnyBoomerangOrFoodActive
+    NOP
     BNE L14EC6_Exit
 
     ; The first state of food lasts $FF frames.
