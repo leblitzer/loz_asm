@@ -317,6 +317,8 @@
 .IMPORT FireFourSwordShots
 .IMPORT UpdateAllSwordShots
 .IMPORT UpdateAllBoomerangs
+.IMPORT B8PublicCall
+.EXPORT UpdateBombOrFire
 .EXPORT UpdateBoomerangOrFood
 
 .EXPORT ResetPlayerState
@@ -1916,10 +1918,9 @@ BeginUpdateWorld:
     JSR UpdateAllSwordShots
     LDX #$0F
     JSR UpdateAllBoomerangs
-    LDX #$10
-    JSR UpdateBombOrFire
-    LDX #$11
-    JSR UpdateBombOrFire
+    LDY #$0B                    ; les deux emplacements bombe/feu
+    JSR B8PublicCall
+    .RES 5, $EA
     LDX #$12
     JSR UpdateRodOrArrow
 
@@ -4954,7 +4955,12 @@ DrawCloud:
     STY $0F                     ; [0F] no horizontal flipping
 
     ; Write sprites with blue sprite palette row and bomb item slot.
+    ; The bomb itself (frame 0) uses the red row; clouds stay blue.
     INY
+    CMP #$00
+    BNE :+
+    INY
+:
     STY $04
     STY $05
     LDY #$01                    ; Bomb item slot

@@ -141,9 +141,35 @@ B8Invoke:
     JSR SwitchBank
     PLA
     RTS
-B8OldLo: .BYTE <CheckMonsterSwordShotOrMagicShotCollision,<SetUpWeaponWithState,<UpdateSwordShotOrMagicShot,<UpdateBoomerangOrFood,<UpdateArrowOrBoomerang,<CheckMonsterBoomerangOrFoodCollision,<TryTakeItem
-B8OldHi: .BYTE >CheckMonsterSwordShotOrMagicShotCollision,>SetUpWeaponWithState,>UpdateSwordShotOrMagicShot,>UpdateBoomerangOrFood,>UpdateArrowOrBoomerang,>CheckMonsterBoomerangOrFoodCollision,>TryTakeItem
-B8OldY: .BYTE $0E,$00,$00,$00,$00,$0F,$00
+; --- Quatre bombes (voir Banked_Quad* dans BANK_00_EXTRA) ---
+.IMPORT CheckMonsterBombOrFireCollisionSingle
+.IMPORT UpdateBombOrFire
+.IMPORT CheckTileObjWeaponCollision
+.EXPORT CheckMonsterBombOrFireCollision
+.EXPORT CheckTileObjBombCollision
+QuadSlot:  .BYTE 0
+QuadTimer: .BYTE 0
+
+; Y = emplacement. Seule une bombe qui explose (etat $13) passe par la
+; banque 0 ; le feu et les autres etats vont droit a la routine d'origine.
+CheckMonsterBombOrFireCollision:
+    STY $00
+    LDA a:ObjState, Y
+    CMP #$13
+    BNE @single
+    LDY #$0A
+    JMP B8PublicCall
+@single:
+    JMP CheckMonsterBombOrFireCollisionSingle
+
+; Rochers de l'overworld. [00] = emplacement de la bombe.
+CheckTileObjBombCollision:
+    LDY #$0C
+    JMP B8PublicCall
+
+B8OldLo: .BYTE <CheckMonsterSwordShotOrMagicShotCollision,<SetUpWeaponWithState,<UpdateSwordShotOrMagicShot,<UpdateBoomerangOrFood,<UpdateArrowOrBoomerang,<CheckMonsterBoomerangOrFoodCollision,<TryTakeItem,<CheckMonsterBombOrFireCollisionSingle,<UpdateBombOrFire,<CheckTileObjWeaponCollision
+B8OldHi: .BYTE >CheckMonsterSwordShotOrMagicShotCollision,>SetUpWeaponWithState,>UpdateSwordShotOrMagicShot,>UpdateBoomerangOrFood,>UpdateArrowOrBoomerang,>CheckMonsterBoomerangOrFoodCollision,>TryTakeItem,>CheckMonsterBombOrFireCollisionSingle,>UpdateBombOrFire,>CheckTileObjWeaponCollision
+B8OldY: .BYTE $0E,$00,$00,$00,$00,$0F,$00,$10,$00,$10
 
 .SEGMENT "BANK_00_EXTRA"
 ; Le RTS transfere le controle a la routine selectionnee.
@@ -154,8 +180,8 @@ B8Dispatch:
     LDA B8EntryLo,Y
     PHA
     RTS
-B8EntryLo: .BYTE <(Banked_AnySwordShotActive-1),<(Banked_CheckMonsterAllSwordShots-1),<(Banked_FireFourSwordShots-1),<(Banked_ResetSwordShots-1),<(Banked_UpdateAllSwordShots-1),<(Banked_FireEightBoomerangs-1),<(Banked_UpdateAllBoomerangs-1),<(Banked_CheckMonsterAllBoomerangs-1),<(Banked_AnyBoomerangOrFoodActive-1),<(Banked_B8CheckItemPickup-1)
-B8EntryHi: .BYTE >(Banked_AnySwordShotActive-1),>(Banked_CheckMonsterAllSwordShots-1),>(Banked_FireFourSwordShots-1),>(Banked_ResetSwordShots-1),>(Banked_UpdateAllSwordShots-1),>(Banked_FireEightBoomerangs-1),>(Banked_UpdateAllBoomerangs-1),>(Banked_CheckMonsterAllBoomerangs-1),>(Banked_AnyBoomerangOrFoodActive-1),>(Banked_B8CheckItemPickup-1)
+B8EntryLo: .BYTE <(Banked_AnySwordShotActive-1),<(Banked_CheckMonsterAllSwordShots-1),<(Banked_FireFourSwordShots-1),<(Banked_ResetSwordShots-1),<(Banked_UpdateAllSwordShots-1),<(Banked_FireEightBoomerangs-1),<(Banked_UpdateAllBoomerangs-1),<(Banked_CheckMonsterAllBoomerangs-1),<(Banked_AnyBoomerangOrFoodActive-1),<(Banked_B8CheckItemPickup-1),<(Banked_QuadCollision-1),<(Banked_QuadUpdate-1),<(Banked_QuadTileCheck-1)
+B8EntryHi: .BYTE >(Banked_AnySwordShotActive-1),>(Banked_CheckMonsterAllSwordShots-1),>(Banked_FireFourSwordShots-1),>(Banked_ResetSwordShots-1),>(Banked_UpdateAllSwordShots-1),>(Banked_FireEightBoomerangs-1),>(Banked_UpdateAllBoomerangs-1),>(Banked_CheckMonsterAllBoomerangs-1),>(Banked_AnyBoomerangOrFoodActive-1),>(Banked_B8CheckItemPickup-1),>(Banked_QuadCollision-1),>(Banked_QuadUpdate-1),>(Banked_QuadTileCheck-1)
 B8Directions: .BYTE $01,$02,$04,$08,$05,$06,$09,$0A
 B8Limits: .BYTE $31,$FF
 
@@ -529,6 +555,169 @@ Banked_B8CheckItemPickup:
 @done:
     LDX CurObjIndex
     LDA ObjState,X
+    RTS
+
+; ---------------------------------------------------------------------------
+; Quatre bombes pour le prix d'une, autour de Link.
+; Un seul emplacement ($10 ou $11) et un seul minuteur : on rejoue la routine
+; d'origine a chacune des 4 positions, deduites de la bombe posee devant Link.
+; Index de position : 0 = droite, 1 = gauche, 2 = bas, 3 = haut.
+
+QuadOffsetX:  .BYTE $10, $F0, $00, $00
+QuadOffsetY:  .BYTE $00, $00, $10, $F0
+QuadDirIndex: .BYTE 0, 0, 1, 0, 2, 0, 0, 0, 3   ; direction 1,2,4,8 -> index
+
+; Y = emplacement. Memorise le centre (position de Link a la pose).
+QuadBegin:
+    STY QuadSlot
+    LDX a:ObjDir, Y
+    LDA QuadDirIndex, X
+    TAX
+    LDA a:ObjX, Y
+    SEC
+    SBC QuadOffsetX, X
+    STA B8CenterX
+    LDA a:ObjY, Y
+    SEC
+    SBC QuadOffsetY, X
+    STA B8CenterY
+    RTS
+
+; Place la bombe a la position B8Index. C = 1 si elle sortirait de
+; l'ecran par un cote (et reapparaitrait de l'autre).
+QuadPlace:
+    LDX B8Index
+    LDY QuadSlot
+    LDA B8CenterX
+    CPX #$01
+    BCC @right
+    BNE @inside
+    CMP #$10
+    BCC @outside
+    BCS @inside
+@right:
+    CMP #$F0
+    BCS @outside
+@inside:
+    CLC
+    ADC QuadOffsetX, X
+    STA a:ObjX, Y
+    LDA B8CenterY
+    CLC
+    ADC QuadOffsetY, X
+    STA a:ObjY, Y
+    CLC
+    RTS
+@outside:
+    SEC
+    RTS
+
+; Remet la bombe devant Link (sans test de bord : position d'origine).
+QuadRestore:
+    LDY QuadSlot
+    LDX a:ObjDir, Y
+    LDA QuadDirIndex, X
+    TAX
+    LDA B8CenterX
+    CLC
+    ADC QuadOffsetX, X
+    STA a:ObjX, Y
+    LDA B8CenterY
+    CLC
+    ADC QuadOffsetY, X
+    STA a:ObjY, Y
+    RTS
+
+; X = monstre (preserve). [00] = emplacement. Un seul coup par appel.
+Banked_QuadCollision:
+    STX B8Monster
+    LDY $00
+    JSR QuadBegin
+    LDA #$03
+    STA B8Index
+@next:
+    JSR QuadPlace
+    BCS @skip
+    LDA QuadSlot
+    STA B8OldY+7
+    LDX B8Monster
+    LDY #$07                    ; CheckMonsterBombOrFireCollisionSingle
+    JSR B8OldCall
+    LDA $06
+    BNE @done
+@skip:
+    DEC B8Index
+    BPL @next
+@done:
+    JSR QuadRestore
+    LDX B8Monster
+    LDY QuadSlot
+    LDA $06
+    RTS
+
+; Remplace les deux appels a UpdateBombOrFire de la boucle de jeu.
+Banked_QuadUpdate:
+    LDA #$10
+    STA QuadSlot
+    JSR QuadUpdateSlot
+    INC QuadSlot
+QuadUpdateSlot:
+    LDX QuadSlot
+    LDA ObjState, X
+    STA B8Monster               ; etat avant mise a jour
+    LDA ObjTimer, X
+    STA QuadTimer
+    LDA B8Monster
+    AND #$F0
+    CMP #$10
+    BEQ @bomb
+    LDY #$08                    ; vide ou feu : un seul appel
+    JMP B8OldCall
+@bomb:
+    LDY QuadSlot
+    JSR QuadBegin
+    LDA #$03
+    STA B8Index
+@next:
+    JSR QuadPlace
+    BCS @skip
+    LDX QuadSlot
+    LDA B8Monster
+    STA ObjState, X
+    LDA QuadTimer
+    STA ObjTimer, X
+    LDY #$08                    ; UpdateBombOrFire : minuteur, murs, dessin
+    JSR B8OldCall
+@skip:
+    DEC B8Index
+    BPL @next
+    JMP QuadRestore
+
+; X = objet du decor (preserve), [00] = emplacement. A <> 0 si une bombe touche.
+Banked_QuadTileCheck:
+    STX B8Monster
+    LDY $00
+    JSR QuadBegin
+    LDA #$03
+    STA B8Index
+@next:
+    JSR QuadPlace
+    BCS @skip
+    LDA QuadSlot
+    STA $00
+    STA B8OldY+9
+    LDX B8Monster
+    LDY #$09                    ; CheckTileObjWeaponCollision
+    JSR B8OldCall
+    BNE @done
+@skip:
+    DEC B8Index
+    BPL @next
+@done:
+    PHA
+    JSR QuadRestore
+    LDX B8Monster
+    PLA
     RTS
 
 .SEGMENT "BANK_00_ID"

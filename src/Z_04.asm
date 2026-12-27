@@ -50,6 +50,8 @@
 .IMPORT SpriteRelativeExtents
 .IMPORT TryTakeItem
 .IMPORT B8PublicCall
+.IMPORT CheckTileObjBombCollision
+.EXPORT CheckTileObjWeaponCollision
 .IMPORT WriteBlankPrioritySprites
 
 ; Imports from program bank 07
@@ -3737,7 +3739,7 @@ UpdateRockWall:
     STY $00
 
     ; If the tile object and weapon collide, then reveal the secret.
-    JSR CheckTileObjWeaponCollision
+    JSR CheckTileObjBombCollision
     BEQ @Exit
     LDA #$24                    ; Black tile
     JSR RevealAndFlagSecretTileObj

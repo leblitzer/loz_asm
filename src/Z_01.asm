@@ -2695,6 +2695,7 @@ CommonCodeBlock_Bank1:
 
 .IMPORT CheckMonsterAllSwordShots
 .IMPORT CheckMonsterAllBoomerangs
+.IMPORT CheckMonsterBombOrFireCollision
 .EXPORT CheckMonsterBoomerangOrFoodCollision
 .IMPORT CopyColumnToTileBuf
 .IMPORT InitMode_EnterRoom
@@ -2754,7 +2755,7 @@ CommonCodeBlock_Bank1:
 .EXPORT CheckLinkCollisionPreinit
 .EXPORT CheckMazes
 .EXPORT CheckMonsterArrowOrRodCollision
-.EXPORT CheckMonsterBombOrFireCollision
+.EXPORT CheckMonsterBombOrFireCollisionSingle
 .EXPORT CheckMonsterCollisions
 .EXPORT CheckMonsterSwordCollision
 .EXPORT CheckMonsterSwordShotOrMagicShotCollision
@@ -4361,7 +4362,7 @@ ItemIdToDescriptor:
 ; item value in the slot.
 ;
 ItemSlotToPaletteOffsetsOrValues:
-    .BYTE $FF, $01, $FF, $00, $00, $02, $02, $00
+    .BYTE $FF, $02, $FF, $00, $00, $02, $02, $00
     .BYTE $01, $00, $02, $00, $00, $02, $02, $01
     .BYTE $02, $02, $02, $02, $02, $02, $02, $02
     .BYTE $02, $02, $02, $02, $01, $00, $01, $00
@@ -6111,7 +6112,7 @@ CheckMonsterSwordShotOrMagicShotCollision:
 ; Returns:
 ; [00]: weapon slot
 ;
-CheckMonsterBombOrFireCollision:
+CheckMonsterBombOrFireCollisionSingle:
     STY $00                     ; [00] holds the weapon slot
 
     ; Set up parameters for a fire.
