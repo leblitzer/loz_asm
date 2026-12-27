@@ -85,7 +85,6 @@
 .IMPORT ResetShoveInfo
 .IMPORT ResetSwordShots
 .IMPORT FireEightBoomerangs
-.IMPORT B8PublicCall
 .IMPORT AnyBoomerangOrFoodActive
 .IMPORT RunCrossRoomTasksAndBeginUpdateMode
 .IMPORT RunCrossRoomTasksAndBeginUpdateMode_EnterPlayModes
@@ -6351,10 +6350,8 @@ InitMode3_Sub6:
     JSR HasMap
     BEQ L1701A_Exit             ; If we don't have the map, go to the next submode.
 :
-    LDY #$0A                    ; Explored-only status bar map, then next submode.
-    JSR B8PublicCall
-    INC GameSubmode
-    RTS
+    LDA #$44
+    BNE SelectTransferBuf       ; Cue transfer of map in status bar, and go to next submode.
 
 InitMode3_Sub7:
     LDA LevelInfo_LevelNumber
