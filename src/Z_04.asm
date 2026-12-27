@@ -3774,7 +3774,7 @@ UpdateTree:
     BCS L10F3E_Exit
 
     ; If the tile object and weapon collide, then reveal the secret.
-    JSR CheckTileObjWeaponCollision
+    JSR CheckTileObjBombCollision
     BEQ L10F3E_Exit
 
 ; Params:

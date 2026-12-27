@@ -148,21 +148,20 @@ B8Invoke:
 .EXPORT CheckMonsterBombOrFireCollision
 .EXPORT CheckTileObjBombCollision
 QuadSlot:  .BYTE 0
-QuadTimer: .BYTE 0
+QuadRadius: .BYTE 0
 
-; Y = emplacement. Seule une bombe qui explose (etat $13) passe par la
-; banque 0 ; le feu et les autres etats vont droit a la routine d'origine.
+; Y = emplacement. Un emplacement vide va droit a la routine d'origine ;
+; sinon la banque 0 decide (bombe qui explose et feu : 4 positions).
 CheckMonsterBombOrFireCollision:
     STY $00
     LDA a:ObjState, Y
-    CMP #$13
-    BNE @single
+    BEQ @single
     LDY #$0A
     JMP B8PublicCall
 @single:
     JMP CheckMonsterBombOrFireCollisionSingle
 
-; Rochers de l'overworld. [00] = emplacement de la bombe.
+; Rochers et arbres de l'overworld. [00] = emplacement bombe ou feu.
 CheckTileObjBombCollision:
     LDY #$0C
     JMP B8PublicCall
@@ -558,80 +557,119 @@ Banked_B8CheckItemPickup:
     RTS
 
 ; ---------------------------------------------------------------------------
-; Quatre bombes pour le prix d'une, autour de Link.
+; Bombes et flammes de bougie dans les 4 directions autour de Link.
 ; Un seul emplacement ($10 ou $11) et un seul minuteur : on rejoue la routine
-; d'origine a chacune des 4 positions, deduites de la bombe posee devant Link.
+; d'origine a chacune des 4 positions, deduites de l'objet place devant Link.
+; Rayon : 16 pixels, plus la distance deja parcourue pour une flamme.
 ; Index de position : 0 = droite, 1 = gauche, 2 = bas, 3 = haut.
 
-QuadOffsetX:  .BYTE $10, $F0, $00, $00
-QuadOffsetY:  .BYTE $00, $00, $10, $F0
 QuadDirIndex: .BYTE 0, 0, 1, 0, 2, 0, 0, 0, 3   ; direction 1,2,4,8 -> index
+QuadDirValue: .BYTE 1, 2, 4, 8
 
-; Y = emplacement. Memorise le centre (position de Link a la pose).
+; Y = emplacement. Calcule le rayon et le centre (Link a la pose).
 QuadBegin:
     STY QuadSlot
-    LDX a:ObjDir, Y
-    LDA QuadDirIndex, X
-    TAX
+    LDA #$10
+    STA QuadRadius
+    LDA a:ObjState, Y
+    AND #$F0
+    CMP #$20
+    BNE @center
+    LDA a:ObjGridOffset, Y      ; distance parcourue (signee)
+    BPL :+
+    EOR #$FF
+    CLC
+    ADC #$01
+:
+    CLC
+    ADC #$10
+    STA QuadRadius
+@center:
     LDA a:ObjX, Y
-    SEC
-    SBC QuadOffsetX, X
     STA B8CenterX
     LDA a:ObjY, Y
-    SEC
-    SBC QuadOffsetY, X
+    STA B8CenterY
+    LDX a:ObjDir, Y
+    LDA QuadDirIndex, X
+    EOR #$01                    ; direction opposee
+    TAX
+    JSR QuadOffsetPoint         ; A = X, puis Y
+    LDA a:ObjX, Y
+    STA B8CenterX
+    LDA a:ObjY, Y
     STA B8CenterY
     RTS
 
-; Place la bombe a la position B8Index. C = 1 si elle sortirait de
-; l'ecran par un cote (et reapparaitrait de l'autre).
-QuadPlace:
-    LDX B8Index
-    LDY QuadSlot
+; X = index de direction, Y = emplacement. Ecrit dans ObjX/ObjY le point
+; (centre + rayon). C = 1 si le point sortirait de l'ecran par un cote.
+QuadOffsetPoint:
+    LDA B8CenterY
+    STA a:ObjY, Y
     LDA B8CenterX
+    STA a:ObjX, Y
     CPX #$01
     BCC @right
-    BNE @inside
-    CMP #$10
-    BCC @outside
-    BCS @inside
-@right:
-    CMP #$F0
-    BCS @outside
-@inside:
-    CLC
-    ADC QuadOffsetX, X
-    STA a:ObjX, Y
+    BEQ @left
+    CPX #$02
+    BEQ @down
     LDA B8CenterY
-    CLC
-    ADC QuadOffsetY, X
+    SEC
+    SBC QuadRadius
     STA a:ObjY, Y
     CLC
     RTS
-@outside:
+@down:
+    LDA B8CenterY
+    CLC
+    ADC QuadRadius
+    STA a:ObjY, Y
+    CLC
+    RTS
+@right:
+    LDA B8CenterX
+    CLC
+    ADC QuadRadius
+    STA a:ObjX, Y
+    RTS                         ; C = debordement
+@left:
+    LDA B8CenterX
+    SEC
+    SBC QuadRadius
+    STA a:ObjX, Y
+    BCS :+
     SEC
     RTS
+:
+    CLC
+    RTS
 
-; Remet la bombe devant Link (sans test de bord : position d'origine).
+QuadPlace:
+    LDX B8Index
+    LDY QuadSlot
+    JMP QuadOffsetPoint
+
+; Remet l'objet devant Link (position d'origine).
 QuadRestore:
     LDY QuadSlot
     LDX a:ObjDir, Y
     LDA QuadDirIndex, X
     TAX
-    LDA B8CenterX
-    CLC
-    ADC QuadOffsetX, X
-    STA a:ObjX, Y
-    LDA B8CenterY
-    CLC
-    ADC QuadOffsetY, X
-    STA a:ObjY, Y
-    RTS
+    JMP QuadOffsetPoint
 
 ; X = monstre (preserve). [00] = emplacement. Un seul coup par appel.
 Banked_QuadCollision:
-    STX B8Monster
     LDY $00
+    LDA a:ObjState, Y
+    CMP #$13                    ; bombe qui explose
+    BEQ @quad
+    AND #$F0
+    CMP #$20                    ; feu
+    BEQ @quad
+    STY B8OldY+7
+    LDY #$07                    ; autre etat : routine d'origine, une fois
+    JMP B8OldCall
+@quad:
+    STX B8Monster
     JSR QuadBegin
     LDA #$03
     STA B8Index
@@ -664,36 +702,121 @@ Banked_QuadUpdate:
 QuadUpdateSlot:
     LDX QuadSlot
     LDA ObjState, X
-    STA B8Monster               ; etat avant mise a jour
-    LDA ObjTimer, X
-    STA QuadTimer
-    LDA B8Monster
     AND #$F0
     CMP #$10
-    BEQ @bomb
-    LDY #$08                    ; vide ou feu : un seul appel
+    BEQ @quad
+    CMP #$20
+    BEQ @quad
+    LDY #$08                    ; emplacement libre : un seul appel
     JMP B8OldCall
-@bomb:
+@quad:
+    ; Valeurs d'avant la mise a jour, gardees sur la pile.
+    LDA ObjDir, X
+    PHA                         ; +8
+    LDA ObjState, X
+    PHA                         ; +7
+    LDA ObjTimer, X
+    PHA                         ; +6
+    LDA ObjGridOffset, X
+    PHA                         ; +5
+    LDA ObjPosFrac, X
+    PHA                         ; +4
+    LDA ObjAnimCounter, X
+    PHA                         ; +3
+    LDA ObjAnimFrame, X
+    PHA                         ; +2
+    LDA CandleState
+    PHA                         ; +1
     LDY QuadSlot
     JSR QuadBegin
+    ; L'eclairage d'une piece sombre ne doit avancer qu'une fois.
+    LDA #$02
+    STA CandleState
+    ; D'abord les trois autres directions, la principale en dernier
+    ; pour que son resultat reste dans l'emplacement.
     LDA #$03
     STA B8Index
 @next:
+    TSX
+    LDY $0108, X
+    LDA QuadDirIndex, Y
+    CMP B8Index
+    BEQ @skip
+    JSR QuadLoad
     JSR QuadPlace
     BCS @skip
     LDX QuadSlot
-    LDA B8Monster
-    STA ObjState, X
-    LDA QuadTimer
-    STA ObjTimer, X
-    LDY #$08                    ; UpdateBombOrFire : minuteur, murs, dessin
+    LDY B8Index
+    LDA QuadDirValue, Y
+    STA ObjDir, X
+    CPY #$00                    ; gauche et haut : distance negative
+    BEQ @run
+    CPY #$02
+    BEQ @run
+    LDA ObjGridOffset, X
+    EOR #$FF
+    CLC
+    ADC #$01
+    STA ObjGridOffset, X
+@run:
+    ; La distance est positive vers la droite et le bas.
+    LDY #$08                    ; UpdateBombOrFire : mouvement, murs, dessin
     JSR B8OldCall
 @skip:
     DEC B8Index
     BPL @next
-    JMP QuadRestore
+    ; Direction principale, avec toutes les valeurs d'origine.
+    TSX
+    LDY $0108, X
+    LDA QuadDirIndex, Y
+    STA B8Index
+    JSR QuadLoad
+    TSX
+    LDY $0101, X
+    STY CandleState
+    LDY $0105, X
+    LDA $0108, X
+    LDX QuadSlot
+    STA ObjDir, X
+    TYA
+    STA ObjGridOffset, X
+    JSR QuadPlace
+    LDX QuadSlot
+    LDY #$08
+    JSR B8OldCall
+    TSX
+    TXA
+    CLC
+    ADC #$08
+    TAX
+    TXS
+    RTS
 
-; X = objet du decor (preserve), [00] = emplacement. A <> 0 si une bombe touche.
+; Recharge l'emplacement depuis la pile (appele par JSR : decalage de 2).
+; La distance est rechargee en valeur absolue.
+QuadLoad:
+    TSX
+    LDY QuadSlot
+    LDA $0109, X
+    STA a:ObjState, Y
+    LDA $0108, X
+    STA a:ObjTimer, Y
+    LDA $0107, X
+    BPL :+
+    EOR #$FF
+    CLC
+    ADC #$01
+:
+    STA a:ObjGridOffset, Y
+    LDA $0106, X
+    STA a:ObjPosFrac, Y
+    LDA $0105, X
+    STA a:ObjAnimCounter, Y
+    LDA $0104, X
+    STA a:ObjAnimFrame, Y
+    RTS
+
+; X = objet du decor (preserve), [00] = emplacement. A <> 0 si touche.
 Banked_QuadTileCheck:
     STX B8Monster
     LDY $00
