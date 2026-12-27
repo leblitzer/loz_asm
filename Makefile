@@ -4,3 +4,4 @@ gitpush:
 	git add .
 	git commit -m "$(m)" || echo "Nothing to commit"
 	git push
+
