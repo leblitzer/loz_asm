@@ -1,3 +1,6 @@
+all:
+	./build-linux.sh
+
 gitpush:
 	echo "commit: $(m)"
 	git pull
