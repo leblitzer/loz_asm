@@ -146,7 +146,12 @@ TransferPatternBlock_Bank2:
     RTS
 
 CommonSpritePatterns:
-    .INCBIN "dat/CommonSpritePatterns.dat"
+    ; Pixel art : epees ($20-$21) et boomerangs ($36-$3B).
+    .INCBIN "dat/CommonSpritePatterns.dat", $0000, $0200
+    .INCLUDE "gfx_epee_v.inc"
+    .INCBIN "dat/CommonSpritePatterns.dat", $0220, $0140
+    .INCLUDE "gfx_boomerang.inc"
+    .INCBIN "dat/CommonSpritePatterns.dat", $03C0, $0340
 
 CommonBackgroundPatterns:
     .INCBIN "dat/CommonBackgroundPatterns.dat"

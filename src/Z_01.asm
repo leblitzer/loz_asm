@@ -1697,7 +1697,10 @@ TransferPatternBlock_Bank1:
     RTS
 
 DemoSpritePatterns:
-    .INCBIN "dat/DemoSpritePatterns.dat"
+    ; Pixel art : epee horizontale (tuiles $82-$85, chargees a PPU $0700+).
+    .INCBIN "dat/DemoSpritePatterns.dat", $0000, $0120
+    .INCLUDE "gfx_epee_h.inc"
+    .INCBIN "dat/DemoSpritePatterns.dat", $0160, $07A0
 
 DemoBackgroundPatterns:
     .INCBIN "dat/DemoBackgroundPatterns.dat"
