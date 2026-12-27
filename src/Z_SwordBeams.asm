@@ -154,8 +154,8 @@ B8Dispatch:
     LDA B8EntryLo,Y
     PHA
     RTS
-B8EntryLo: .BYTE <(Banked_AnySwordShotActive-1),<(Banked_CheckMonsterAllSwordShots-1),<(Banked_FireFourSwordShots-1),<(Banked_ResetSwordShots-1),<(Banked_UpdateAllSwordShots-1),<(Banked_FireEightBoomerangs-1),<(Banked_UpdateAllBoomerangs-1),<(Banked_CheckMonsterAllBoomerangs-1),<(Banked_AnyBoomerangOrFoodActive-1),<(Banked_B8CheckItemPickup-1)
-B8EntryHi: .BYTE >(Banked_AnySwordShotActive-1),>(Banked_CheckMonsterAllSwordShots-1),>(Banked_FireFourSwordShots-1),>(Banked_ResetSwordShots-1),>(Banked_UpdateAllSwordShots-1),>(Banked_FireEightBoomerangs-1),>(Banked_UpdateAllBoomerangs-1),>(Banked_CheckMonsterAllBoomerangs-1),>(Banked_AnyBoomerangOrFoodActive-1),>(Banked_B8CheckItemPickup-1)
+B8EntryLo: .BYTE <(Banked_AnySwordShotActive-1),<(Banked_CheckMonsterAllSwordShots-1),<(Banked_FireFourSwordShots-1),<(Banked_ResetSwordShots-1),<(Banked_UpdateAllSwordShots-1),<(Banked_FireEightBoomerangs-1),<(Banked_UpdateAllBoomerangs-1),<(Banked_CheckMonsterAllBoomerangs-1),<(Banked_AnyBoomerangOrFoodActive-1),<(Banked_B8CheckItemPickup-1),<(Banked_BuildStatusMap-1)
+B8EntryHi: .BYTE >(Banked_AnySwordShotActive-1),>(Banked_CheckMonsterAllSwordShots-1),>(Banked_FireFourSwordShots-1),>(Banked_ResetSwordShots-1),>(Banked_UpdateAllSwordShots-1),>(Banked_FireEightBoomerangs-1),>(Banked_UpdateAllBoomerangs-1),>(Banked_CheckMonsterAllBoomerangs-1),>(Banked_AnyBoomerangOrFoodActive-1),>(Banked_B8CheckItemPickup-1),>(Banked_BuildStatusMap-1)
 B8Directions: .BYTE $01,$02,$04,$08,$05,$06,$09,$0A
 B8Limits: .BYTE $31,$FF
 
@@ -530,6 +530,208 @@ Banked_B8CheckItemPickup:
     LDX CurObjIndex
     LDA ObjState,X
     RTS
+
+; ---------------------------------------------------------------------------
+; Minimap : ne montre que les endroits explores.
+; Recopie le dessin d'origine (LevelInfo_StatusBarMapTransferBuf) dans le
+; tampon dynamique, en remplacant par du noir les tuiles jamais visitees.
+;   overworld : 1 tuile = 2x2 ecrans ; donjon : 1 tuile = 2 salles (haut/bas).
+; Une tuile apparait des que l'une de ses salles a le bit $20 (visitee).
+; Travail : [00:01] drapeaux, [02] adresse PPU haute, [03] basse,
+; [04] pas, [05] compte, [06] colonne du bord gauche, [07] repetition.
+BLANK_TILE = $24
+
+Banked_BuildStatusMap:
+    LDA CurLevel
+    BEQ @allowed                ; overworld
+    ; En donjon, il faut toujours posseder la carte du niveau.
+    SEC
+    SBC #$01
+    LDX #$00
+    CMP #$08
+    BCC :+
+    LDX #$02                    ; niveau 9 : InvMap9
+:
+    AND #$07
+    TAY
+    LDA QuadrantBits, Y
+    AND InvMap, X
+    BNE @allowed
+    RTS
+
+@allowed:
+    LDA LevelInfo_WorldFlagsAddr
+    STA $00
+    LDA LevelInfo_WorldFlagsAddr+1
+    STA $01
+    LDA #$11                    ; meme origine que le point de Link
+    LDY CurLevel
+    BEQ :+
+    LDA #$12
+:
+    CLC
+    ADC LevelInfo_StatusBarMapXOffset
+    LSR
+    LSR
+    LSR
+    STA $06
+    LDX #$00                    ; lecture
+    LDY #$00                    ; ecriture
+
+@record:
+    LDA LevelInfo_StatusBarMapTransferBuf, X
+    BMI @end
+    STA $02
+    STA DynTileBuf, Y
+    LDA LevelInfo_StatusBarMapTransferBuf+1, X
+    STA $03
+    STA DynTileBuf+1, Y
+    LDA LevelInfo_StatusBarMapTransferBuf+2, X
+    PHA
+    AND #$3F
+    STA $05
+    PLA
+    PHA
+    AND #$40
+    STA $07
+    PLA
+    AND #$80                    ; vertical : pas de 32, sinon de 1
+    PHA
+    ORA $05
+    STA DynTileBuf+2, Y         ; la repetition est developpee
+    LDA #$01
+    STA $04
+    PLA
+    BEQ :+
+    LDA #$20
+    STA $04
+:
+    INX
+    INX
+    INX
+    INY
+    INY
+    INY
+
+@tile:
+    CPY #$3C                    ; garde-fou
+    BCS @end
+    LDA LevelInfo_StatusBarMapTransferBuf, X
+    CMP #BLANK_TILE
+    BEQ @store
+    JSR MapTileExplored
+    BCS @keep
+    LDA #BLANK_TILE
+    BNE @store
+@keep:
+    LDA LevelInfo_StatusBarMapTransferBuf, X
+@store:
+    STA DynTileBuf, Y
+    INY
+    LDA $03                     ; adresse PPU suivante
+    CLC
+    ADC $04
+    STA $03
+    BCC :+
+    INC $02
+:
+    LDA $07
+    BNE :+                      ; repetition : meme octet source
+    INX
+:
+    DEC $05
+    BNE @tile
+    LDA $07
+    BEQ @record
+    INX
+    BNE @record
+
+@end:
+    LDA #$FF
+    STA DynTileBuf, Y
+    STY DynTileBufLen
+    RTS
+
+; C = 1 si la tuile a l'adresse [02:03] doit rester. Preserve X et Y.
+MapTileExplored:
+    TXA
+    PHA
+    TYA
+    PHA
+    LDA $02                     ; ligne = adresse / 32
+    AND #$03
+    STA $08
+    LDA $03
+    ASL
+    ROL $08
+    ASL
+    ROL $08
+    ASL
+    ROL $08
+    LDA $08
+    SEC
+    SBC #$03                    ; la carte commence a la ligne 3
+    CMP #$04
+    BCS @yes                    ; hors carte : ne pas toucher
+    ASL                         ; 2 rangees de salles par tuile
+    ASL
+    ASL
+    ASL
+    ASL
+    STA $08                     ; premiere salle de la rangee
+    LDA $03
+    AND #$1F
+    SEC
+    SBC $06
+    AND #$1F
+    CMP #$10
+    BCS @yes
+    LDY CurLevel
+    BNE @uw
+    CMP #$08
+    BCS @yes
+    ASL
+    ORA $08
+    TAY
+    LDA ($00), Y
+    INY
+    ORA ($00), Y
+    STA $09
+    TYA
+    CLC
+    ADC #$0F
+    TAY
+    LDA ($00), Y
+    INY
+    ORA ($00), Y
+    ORA $09
+    JMP @test
+@uw:
+    ORA $08
+    TAY
+    LDA ($00), Y
+    STA $09
+    TYA
+    CLC
+    ADC #$10
+    TAY
+    LDA ($00), Y
+    ORA $09
+@test:
+    AND #$20
+    BNE @yes
+    CLC
+    BCC @done
+@yes:
+    SEC
+@done:
+    PLA
+    TAY
+    PLA
+    TAX
+    RTS
+
+QuadrantBits: .BYTE $01, $02, $04, $08, $10, $20, $40, $80
 
 .SEGMENT "BANK_00_ID"
     .BYTE $00

@@ -317,6 +317,7 @@
 .IMPORT FireFourSwordShots
 .IMPORT UpdateAllSwordShots
 .IMPORT UpdateAllBoomerangs
+.IMPORT B8PublicCall
 .EXPORT UpdateBoomerangOrFood
 
 .EXPORT ResetPlayerState
@@ -791,7 +792,11 @@ LevelMasks:
 
 MarkRoomVisited:
     JSR GetRoomFlags
-    ORA #$20                    ; Visit state (UW)
+    AND #$20                    ; Visit state (UW and OW)
+    BNE Exit
+    INC StatusBarMapTrigger     ; new room: redraw the minimap
+    LDA ($00), Y
+    ORA #$20
     STA ($00), Y
 
 Exit:
@@ -1595,9 +1600,9 @@ RunCrossRoomTasksAndBeginUpdateMode_PlayModesNoCellar:
 
 RunCrossRoomTasksAndBeginUpdateMode_EnterPlayModes:
     ; Called in modes 4, 5, 9, $B, $C.
+    JSR MarkRoomVisited          ; overworld too, for the minimap
     LDA CurLevel
     BEQ RunCrossRoomTasksAndBeginUpdateMode
-    JSR MarkRoomVisited
     JSR WriteBlankPrioritySprites
 
 RunCrossRoomTasksAndBeginUpdateMode:
@@ -2064,8 +2069,8 @@ BeginUpdateWorld:
     BEQ @FinishUpdatePlay
     LDA #$00
     STA StatusBarMapTrigger
-    LDA #$44                    ; Cue the transfer of the level's status bar map.
-    STA TileBufSelector
+    LDY #$0A                    ; Build the explored-only status bar map.
+    JSR B8PublicCall
 
 @FinishUpdatePlay:
     ; These actions are done after Link is updated, regardless
