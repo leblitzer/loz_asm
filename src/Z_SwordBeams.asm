@@ -105,7 +105,7 @@ CheckMonsterAllBoomerangs:
     JMP B8PublicCall
 AnyBoomerangOrFoodActive:
     LDY #$08
-    JMP B8PublicCall
+    ;JMP B8PublicCall
 
 B8PublicCall:
     LDA $BFEA
@@ -155,11 +155,16 @@ QuadRadius: .BYTE 0
 CheckMonsterBombOrFireCollision:
     STY $00
     LDA a:ObjState, Y
-    BEQ @single
-    LDY #$0A
-    JMP B8PublicCall
+    CMP #$13
+    BEQ @quad
+    AND #$F0
+    CMP #$20
+    BEQ @quad
 @single:
     JMP CheckMonsterBombOrFireCollisionSingle
+@quad:
+    LDY #$0A
+    JMP B8PublicCall
 
 ; Rochers et arbres de l'overworld. [00] = emplacement bombe ou feu.
 CheckTileObjBombCollision:
